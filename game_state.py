@@ -1,15 +1,20 @@
 import copy
+import json
 import math
+import os
 import random
 import settings
 from data import GOALS, TECH_TREE_CONFIG
 
+SAVE_FILE = "save_data.json"
+
 
 class GameState:
     def __init__(self):
-        self.reset()
+        self.reset(clear_save=False)
+        self.load()
 
-    def reset(self):
+    def reset(self, clear_save=True):
         self.coins = 0
         self.total_coins_earned = 0
         self.total_cooked = 0
@@ -33,6 +38,54 @@ class GameState:
 
         self.floating_texts = []
         self.toppings_coords = []
+
+        if clear_save:
+            self.save()
+
+    def save(self):
+        data = {
+            "coins": self.coins,
+            "total_coins_earned": self.total_coins_earned,
+            "total_cooked": self.total_cooked,
+            "play_time": self.play_time,
+            "goal_index": self.goal_index,
+            "ending_unlocked": self.ending_unlocked,
+            "selected_node_id": self.selected_node_id,
+            "tree_zoom": self.tree_zoom,
+            "nodes": {
+                n["id"]: {"level": n["level"], "cost": n["cost"]}
+                for n in self.nodes
+            },
+        }
+        try:
+            with open(SAVE_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def load(self):
+        if not os.path.exists(SAVE_FILE):
+            return
+        try:
+            with open(SAVE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            self.coins = data.get("coins", 0)
+            self.total_coins_earned = data.get("total_coins_earned", 0)
+            self.total_cooked = data.get("total_cooked", 0)
+            self.play_time = data.get("play_time", 0.0)
+            self.goal_index = data.get("goal_index", 0)
+            self.ending_unlocked = data.get("ending_unlocked", False)
+            self.selected_node_id = data.get("selected_node_id", "root")
+            self.tree_zoom = data.get("tree_zoom", 1.0)
+
+            saved_nodes = data.get("nodes", {})
+            for n in self.nodes:
+                if n["id"] in saved_nodes:
+                    n["level"] = saved_nodes[n["id"]].get("level", n["level"])
+                    n["cost"] = saved_nodes[n["id"]].get("cost", n["cost"])
+        except Exception:
+            pass
 
     def get_node(self, node_id):
         for n in self.nodes:
@@ -109,6 +162,7 @@ class GameState:
 
     def trigger_ending(self):
         self.active_ending = self.determine_ending()
+        self.save()
 
     def generate_toppings(self):
         self.toppings_coords = []
@@ -163,6 +217,7 @@ class GameState:
                 node["cost"] = int(node["cost"] * node["cost_mult"])
             self.generate_toppings()
             self.check_goals()
+            self.save()
 
     def get_goal_progress(self):
         if self.goal_index >= len(GOALS):
@@ -191,7 +246,7 @@ class GameState:
             self.ending_unlocked = True
 
     def change_tree_zoom(self, delta):
-        self.tree_zoom = max(0.55, min(1.6, round(self.tree_zoom + delta, 2)))
+        self.tree_zoom = max(0.55, min(1.6, round(self.tree_zoom + delta, 3)))
 
     def update(self, dt):
         if self.active_ending is not None:
@@ -217,6 +272,7 @@ class GameState:
                 self.cook_elapsed = 0.0
                 self.floating_texts.append([f"+{reward}", settings.PAN_X - settings.ss(22), settings.PAN_Y - settings.ss(30), 1.2])
                 self.check_goals()
+                self.save()
 
         for ft in self.floating_texts[:]:
             ft[2] -= settings.ss(35) * dt

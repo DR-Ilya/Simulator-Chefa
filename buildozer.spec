@@ -58,6 +58,9 @@ icon.filename = %(source.dir)s/img/icon.png
 # Valid options are: landscape, portrait, portrait-reverse, landscape-reverse, or all
 orientation = all
 
+android.manifest.activity_attributes = android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+
+
 # (list) List of services to declare
 # This is currently only relevant to Android services.
 # Each service consists of a name (a valid Java class name, with the first letter capitalized)
