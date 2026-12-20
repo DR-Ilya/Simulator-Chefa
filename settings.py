@@ -2,30 +2,36 @@ import pygame
 
 pygame.init()
 
-# Базовое портретное разрешение (9:16)
-BASE_W, BASE_H = 450, 800
+BASE_PORTRAIT = (450, 800)
+BASE_LANDSCAPE = (800, 450)
 
 info = pygame.display.Info()
 screen_w, screen_h = info.current_w, info.current_h
 
 if screen_w > 0 and screen_h > 0:
-    if screen_w < screen_h:
-        # Портретный экран (телефон)
-        WIDTH, HEIGHT = screen_w, screen_h
+    if screen_w > screen_h:
+        # ПК или телефон в горизонтальном режиме
+        if screen_w >= 1000:
+            # На ПК запускаем комфортное горизонтальное окно (16:9)
+            HEIGHT = int(screen_h * 0.78)
+            WIDTH = int(HEIGHT * (16 / 9))
+        else:
+            WIDTH, HEIGHT = screen_w, screen_h
     else:
-        # Горизонтальный экран (ПК): берем 85% высоты монитора и считаем ширину 9:16
-        HEIGHT = int(screen_h * 0.85)
-        WIDTH = int(HEIGHT * (BASE_W / BASE_H))
+        # Телефон в вертикальном режиме
+        WIDTH, HEIGHT = screen_w, screen_h
 else:
-    WIDTH, HEIGHT = BASE_W, BASE_H
+    WIDTH, HEIGHT = BASE_LANDSCAPE
 
-SCALE_X = WIDTH / float(BASE_W)
-SCALE_Y = HEIGHT / float(BASE_H)
-S = min(SCALE_X, SCALE_Y)
+IS_LANDSCAPE = WIDTH > HEIGHT
+SCALE_X = 1.0
+SCALE_Y = 1.0
+S = 1.0
 
 font_big = None
 font_med = None
 font_small = None
+font_tiny = None
 PAN_X = 0
 PAN_Y = 0
 
@@ -43,28 +49,36 @@ def ss(val):
 
 
 def update_dimensions(new_w, new_h):
-    """Пересчитывает масштабы и шрифты при изменении размера окна"""
-    global WIDTH, HEIGHT, SCALE_X, SCALE_Y, S, PAN_X, PAN_Y
-    global font_big, font_med, font_small
+    global WIDTH, HEIGHT, IS_LANDSCAPE, SCALE_X, SCALE_Y, S, PAN_X, PAN_Y
+    global font_big, font_med, font_small, font_tiny
 
-    WIDTH = max(270, new_w)
-    HEIGHT = max(480, new_h)
-    SCALE_X = WIDTH / float(BASE_W)
-    SCALE_Y = HEIGHT / float(BASE_H)
+    WIDTH = max(320, new_w)
+    HEIGHT = max(320, new_h)
+    IS_LANDSCAPE = WIDTH > HEIGHT
+
+    base_w, base_h = BASE_LANDSCAPE if IS_LANDSCAPE else BASE_PORTRAIT
+    SCALE_X = WIDTH / float(base_w)
+    SCALE_Y = HEIGHT / float(base_h)
     S = min(SCALE_X, SCALE_Y)
 
-    PAN_X = sx(225)
-    PAN_Y = sy(245)
+    if IS_LANDSCAPE:
+        # В горизонтальном режиме кухня в левой части экрана
+        PAN_X = int(WIDTH * 0.28)
+        PAN_Y = int(HEIGHT * 0.50)
+    else:
+        # В вертикальном режиме кухня по центру, сдвинута вниз от безопасной зоны
+        PAN_X = int(WIDTH * 0.50)
+        PAN_Y = int(HEIGHT * 0.43)
 
-    font_big = pygame.font.SysFont("arial", ss(22), bold=True)
-    font_med = pygame.font.SysFont("arial", ss(16), bold=True)
+    font_big = pygame.font.SysFont("arial", ss(20), bold=True)
+    font_med = pygame.font.SysFont("arial", ss(15), bold=True)
     font_small = pygame.font.SysFont("arial", ss(13))
+    font_tiny = pygame.font.SysFont("arial", ss(11), bold=True)
 
 
-# Инициализируем стартовые размеры
 update_dimensions(WIDTH, HEIGHT)
 
-# Цветовая палитра
+# Цвета кухни
 BG_WALL = (245, 235, 220)
 TABLE_COLOR = (160, 110, 70)
 STOVE_COLOR = (70, 75, 80)
@@ -74,14 +88,24 @@ PAN_COLOR = (45, 45, 50)
 EGG_WHITE = (252, 250, 245)
 EGG_YOLK = (255, 195, 20)
 
-UI_BG = (45, 42, 46)
-PANEL_DARK = (32, 30, 34)
-TAB_ACTIVE = (80, 160, 90)
-TAB_INACTIVE = (65, 62, 68)
-BTN_COLOR = (75, 155, 85)
-BTN_DISABLED = (90, 90, 95)
+# Цвета интерфейса и дерева технологий
+UI_BG = (28, 32, 42)
+PANEL_DARK = (22, 25, 34)
+CARD_BG = (38, 44, 58)
+TAB_ACTIVE = (70, 150, 95)
+TAB_INACTIVE = (52, 58, 72)
+
+NODE_MAXED = (65, 145, 95)
+NODE_UNLOCKED = (60, 120, 185)
+NODE_AVAILABLE = (195, 145, 45)
+NODE_LOCKED = (55, 60, 72)
+LINE_ACTIVE = (110, 195, 130)
+LINE_LOCKED = (65, 72, 88)
+
+BTN_COLOR = (70, 155, 90)
+BTN_DISABLED = (80, 85, 95)
 TEXT_COLOR = (255, 255, 255)
-TEXT_MUTED = (200, 200, 205)
+TEXT_MUTED = (190, 198, 212)
 GOLD_COLOR = (255, 215, 0)
-GOAL_BAR_BG = (30, 30, 35)
+GOAL_BAR_BG = (35, 40, 52)
 GOAL_BAR_FILL = (255, 195, 20)

@@ -1,100 +1,166 @@
 import copy
 import math
 import random
-from data import GOALS, UPGRADES_CONFIG
-from settings import PAN_X, PAN_Y, ss
+import settings
+from data import GOALS, TECH_TREE_CONFIG
 
 
 class GameState:
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.coins = 0
+        self.total_coins_earned = 0
         self.total_cooked = 0
-        self.cook_progress = 0.0
+        self.play_time = 0.0
+
         self.is_cooking = False
+        self.cook_elapsed = 0.0
+        self.stir_anim = 0.0
 
-        # Вкладки: "kitchen" (Кухня) или "shop" (Прокачка)
         self.active_tab = "kitchen"
-        self.shop_scroll_y = 0
+        self.tree_cam_x = 0.0
+        self.tree_cam_y = 0.0
+        self.tree_zoom = 1.0
+        self.selected_node_id = "root"
 
-        # Копируем стартовые параметры прокачек
-        self.upgrades = copy.deepcopy(UPGRADES_CONFIG)
+        self.nodes = copy.deepcopy(TECH_TREE_CONFIG)
         self.goal_index = 0
+
+        self.ending_unlocked = False
+        self.active_ending = None
 
         self.floating_texts = []
         self.toppings_coords = []
 
-    def get_upgrade(self, upg_id):
-        for u in self.upgrades:
-            if u["id"] == upg_id:
-                return u
+    def get_node(self, node_id):
+        for n in self.nodes:
+            if n["id"] == node_id:
+                return n
         return None
 
-    def get_total_upgrade_levels(self):
-        return sum(u["level"] for u in self.upgrades)
+    def is_node_unlocked(self, node):
+        if node["parent"] is None:
+            return True
+        parent = self.get_node(node["parent"])
+        return parent is not None and parent["level"] > 0
+
+    def can_upgrade_node(self, node):
+        if not self.is_node_unlocked(node):
+            return False
+        if node["level"] >= node["max_level"]:
+            return False
+        return self.coins >= node["cost"]
+
+    def get_unlocked_tech_count(self):
+        return sum(1 for n in self.nodes if n["level"] > 0)
+
+    def get_cook_duration(self):
+        duration = 4.0
+        speed_mult = 1.0
+        for n in self.nodes:
+            if n["level"] > 0:
+                if n["type"] == "cook_time":
+                    duration -= n["level"] * n["value"]
+                elif n["type"] == "auto_speed":
+                    speed_mult += n["level"] * n["value"]
+                elif n["id"] == "sous_chef":
+                    speed_mult += n["level"] * 0.10
+        duration = duration / speed_mult
+        return max(0.8, round(duration, 2))
+
+    def has_auto_start(self):
+        node = self.get_node("auto_timer")
+        return node is not None and node["level"] > 0
 
     def calculate_reward(self):
-        base = 0
+        base = 2
         flat = 0
         mult = 1.0
-        for u in self.upgrades:
-            if u["type"] == "base":
-                base += u["level"] * u["value"]
-            elif u["type"] == "flat":
-                flat += u["level"] * u["value"]
-            elif u["type"] == "mult":
-                mult += u["level"] * u["value"]
+        for n in self.nodes:
+            if n["level"] > 0:
+                if n["type"] == "base":
+                    base += n["level"] * n["value"]
+                elif n["type"] == "flat":
+                    flat += n["level"] * n["value"]
+                elif n["type"] == "mult":
+                    mult += n["level"] * n["value"]
         return int((base + flat) * mult)
 
-    def get_speed_multiplier(self):
-        bonus = 0.0
-        for u in self.upgrades:
-            if u["type"] == "speed":
-                # Учитываем базовый 1 уровень конфорки как стартовый
-                effective_lvl = u["level"] - 1 if u["id"] == "stove" else u["level"]
-                bonus += max(0, effective_lvl) * u["value"]
-        return 1.0 + bonus
+    def determine_ending(self):
+        if self.get_unlocked_tech_count() >= len(self.nodes):
+            return "true"
 
-    def get_auto_speed(self):
-        speed = 0.0
-        for u in self.upgrades:
-            if u["type"] == "auto":
-                speed += u["level"] * u["value"]
-        return speed * self.get_speed_multiplier()
+        gourmet_ids = ["more_eggs", "veggies", "bacon", "cheese", "truffle", "spices", "sauces", "plating", "gourmet"]
+        speed_ids = ["cast_pan", "gas_stove", "lid", "induction"]
+        auto_ids = ["auto_timer", "assistant", "sous_chef"]
+
+        gourmet_score = sum(self.get_node(i)["level"] for i in gourmet_ids)
+        speed_score = sum(self.get_node(i)["level"] for i in speed_ids) * 2
+        auto_score = sum(self.get_node(i)["level"] for i in auto_ids) * 2
+
+        scores = {
+            "gourmet": gourmet_score,
+            "speed": speed_score,
+            "auto": auto_score,
+        }
+        return max(scores, key=scores.get)
+
+    def trigger_ending(self):
+        self.active_ending = self.determine_ending()
 
     def generate_toppings(self):
         self.toppings_coords = []
-        spices_lvl = self.get_upgrade("spices")["level"]
-        veggies_lvl = self.get_upgrade("veggies")["level"]
-        bacon_lvl = self.get_upgrade("bacon")["level"]
+        spices_lvl = self.get_node("spices")["level"]
+        veggies_lvl = self.get_node("veggies")["level"]
+        bacon_lvl = self.get_node("bacon")["level"]
+        cheese_lvl = self.get_node("cheese")["level"]
 
-        for _ in range(spices_lvl * 8):
+        px, py = settings.PAN_X, settings.PAN_Y
+
+        for _ in range(spices_lvl * 7):
             ang = random.uniform(0, 2 * math.pi)
-            dist = random.uniform(ss(8), ss(55))
-            self.toppings_coords.append(("spice", PAN_X + math.cos(ang) * dist, PAN_Y + math.sin(ang) * dist))
+            dist = random.uniform(settings.ss(8), settings.ss(58))
+            self.toppings_coords.append(("spice", px + math.cos(ang) * dist, py + math.sin(ang) * dist))
 
         for _ in range(veggies_lvl * 3):
             ang = random.uniform(0, 2 * math.pi)
-            dist = random.uniform(ss(12), ss(50))
+            dist = random.uniform(settings.ss(12), settings.ss(52))
             col = (220, 50, 40) if random.random() > 0.5 else (60, 180, 75)
-            self.toppings_coords.append(("veggie", PAN_X + math.cos(ang) * dist, PAN_Y + math.sin(ang) * dist, col))
+            self.toppings_coords.append(("veggie", px + math.cos(ang) * dist, py + math.sin(ang) * dist, col))
 
         for _ in range(bacon_lvl * 2):
             ang = random.uniform(0, 2 * math.pi)
-            dist = random.uniform(ss(10), ss(45))
-            self.toppings_coords.append(("bacon", PAN_X + math.cos(ang) * dist, PAN_Y + math.sin(ang) * dist))
+            dist = random.uniform(settings.ss(10), settings.ss(46))
+            self.toppings_coords.append(("bacon", px + math.cos(ang) * dist, py + math.sin(ang) * dist))
+
+        for _ in range(cheese_lvl * 5):
+            ang = random.uniform(0, 2 * math.pi)
+            dist = random.uniform(settings.ss(8), settings.ss(50))
+            self.toppings_coords.append(("cheese", px + math.cos(ang) * dist, py + math.sin(ang) * dist))
+
+    def start_cooking(self):
+        if not self.is_cooking:
+            self.is_cooking = True
+            self.cook_elapsed = 0.0
+            self.generate_toppings()
 
     def tap_pan(self):
-        if self.cook_progress == 0:
-            self.generate_toppings()
-        self.cook_progress += 18.0 * self.get_speed_multiplier()
-        self.is_cooking = True
+        if not self.is_cooking:
+            self.start_cooking()
+            self.stir_anim = 0.25
+        else:
+            self.cook_elapsed += 0.12
+            self.stir_anim = 0.20
 
-    def buy_upgrade(self, upg_id):
-        upg = self.get_upgrade(upg_id)
-        if upg and self.coins >= upg["cost"]:
-            self.coins -= upg["cost"]
-            upg["level"] += 1
-            upg["cost"] = int(upg["cost"] * upg["cost_mult"])
+    def upgrade_node(self, node_id):
+        node = self.get_node(node_id)
+        if node and self.can_upgrade_node(node):
+            self.coins -= node["cost"]
+            node["level"] += 1
+            if node["level"] < node["max_level"]:
+                node["cost"] = int(node["cost"] * node["cost_mult"])
             self.generate_toppings()
             self.check_goals()
 
@@ -107,7 +173,7 @@ class GameState:
         elif goal["type"] == "cooked":
             current = self.total_cooked
         else:
-            current = self.get_total_upgrade_levels()
+            current = self.get_unlocked_tech_count()
         return goal, current, goal["target"]
 
     def check_goals(self):
@@ -115,28 +181,45 @@ class GameState:
             goal, current, target = self.get_goal_progress()
             if current >= target:
                 self.coins += goal["reward"]
-                self.floating_texts.append([f"Цель! +{goal['reward']}", PAN_X - ss(55), PAN_Y - ss(60), 1.6])
+                self.total_coins_earned += goal["reward"]
+                self.floating_texts.append([f"Цель! +{goal['reward']}", settings.PAN_X - settings.ss(55), settings.PAN_Y - settings.ss(65), 1.8])
                 self.goal_index += 1
             else:
                 break
 
-    def update(self, dt):
-        auto_spd = self.get_auto_speed()
-        if auto_spd > 0:
-            if self.cook_progress == 0:
-                self.generate_toppings()
-            self.cook_progress += auto_spd * dt
+        if not self.ending_unlocked and (self.goal_index >= 6 or self.get_unlocked_tech_count() >= 10):
+            self.ending_unlocked = True
 
-        if self.cook_progress >= 100.0:
-            reward = self.calculate_reward()
-            self.coins += reward
-            self.total_cooked += 1
-            self.cook_progress = 0.0
-            self.floating_texts.append([f"+{reward}", PAN_X - ss(20), PAN_Y - ss(30), 1.0])
-            self.check_goals()
+    def change_tree_zoom(self, delta):
+        self.tree_zoom = max(0.55, min(1.6, round(self.tree_zoom + delta, 2)))
+
+    def update(self, dt):
+        if self.active_ending is not None:
+            return
+
+        self.play_time += dt
+
+        if self.stir_anim > 0:
+            self.stir_anim = max(0.0, self.stir_anim - dt)
+
+        if not self.is_cooking and self.has_auto_start():
+            self.start_cooking()
+
+        if self.is_cooking:
+            self.cook_elapsed += dt
+            duration = self.get_cook_duration()
+            if self.cook_elapsed >= duration:
+                reward = self.calculate_reward()
+                self.coins += reward
+                self.total_coins_earned += reward
+                self.total_cooked += 1
+                self.is_cooking = False
+                self.cook_elapsed = 0.0
+                self.floating_texts.append([f"+{reward}", settings.PAN_X - settings.ss(22), settings.PAN_Y - settings.ss(30), 1.2])
+                self.check_goals()
 
         for ft in self.floating_texts[:]:
-            ft[2] -= ss(40) * dt
+            ft[2] -= settings.ss(35) * dt
             ft[3] -= dt
             if ft[3] <= 0:
                 self.floating_texts.remove(ft)
