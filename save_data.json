@@ -1,12 +1,13 @@
 {
-  "coins": 0,
-  "total_coins_earned": 0,
-  "total_cooked": 0,
-  "play_time": 60.340999999997194,
+  "coins": 30,
+  "total_coins_earned": 30,
+  "total_cooked": 4,
+  "play_time": 84.12300000000214,
   "goal_index": 0,
   "ending_unlocked": false,
   "selected_node_id": "root",
-  "tree_zoom": 0.55,
+  "tree_zoom": 0.45,
+  "chef_energy": 100.0,
   "nodes": {
     "root": {
       "level": 1,
@@ -32,6 +33,14 @@
       "level": 0,
       "cost": 850
     },
+    "wagyu": {
+      "level": 0,
+      "cost": 3800
+    },
+    "caviar": {
+      "level": 0,
+      "cost": 9500
+    },
     "cast_pan": {
       "level": 0,
       "cost": 35
@@ -47,6 +56,10 @@
     "induction": {
       "level": 0,
       "cost": 550
+    },
+    "air_grill": {
+      "level": 0,
+      "cost": 2600
     },
     "spices": {
       "level": 0,
@@ -64,6 +77,10 @@
       "level": 0,
       "cost": 700
     },
+    "secret_recipe": {
+      "level": 0,
+      "cost": 4800
+    },
     "auto_timer": {
       "level": 0,
       "cost": 90
@@ -75,6 +92,14 @@
     "sous_chef": {
       "level": 0,
       "cost": 400
+    },
+    "coffee_machine": {
+      "level": 0,
+      "cost": 1900
+    },
+    "franchise": {
+      "level": 0,
+      "cost": 6200
     }
   }
 }

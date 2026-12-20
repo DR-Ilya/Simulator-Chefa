@@ -24,7 +24,7 @@ def get_scaled_tree_font(size):
 
 
 def draw_star_icon(surface, cx, cy, outer_r, color):
-    """Рисует аккуратную пятиконечную звезду средствами Pygame вместо символа шрифта"""
+    """Рисует аккуратную пятиконечную звезду средствами Pygame"""
     points = []
     inner_r = outer_r * 0.44
     for i in range(10):
@@ -68,12 +68,18 @@ def draw_safe_top_bar(surface, top_safe):
         pygame.draw.rect(surface, PANEL_DARK, (0, 0, settings.WIDTH, top_safe))
 
 
-def draw_chef(surface, x, y, cooking, stir_anim):
+def draw_chef(surface, x, y, cooking, stir_anim, energy):
     pygame.draw.rect(surface, (240, 240, 245), (x - ss(30), y + ss(24), ss(60), ss(72)), border_radius=ss(10))
     pygame.draw.circle(surface, (255, 210, 175), (x, y), ss(22))
     pygame.draw.circle(surface, (30, 30, 30), (x - ss(8), y - ss(3)), ss(2))
     pygame.draw.circle(surface, (30, 30, 30), (x + ss(8), y - ss(3)), ss(2))
-    pygame.draw.arc(surface, (30, 30, 30), (x - ss(8), y, ss(16), ss(9)), math.pi, 2 * math.pi, max(1, ss(2)))
+
+    # Выражение лица зависит от бодрости повара
+    if energy >= 30:
+        pygame.draw.arc(surface, (30, 30, 30), (x - ss(8), y, ss(16), ss(9)), math.pi, 2 * math.pi, max(1, ss(2)))
+    else:
+        pygame.draw.arc(surface, (30, 30, 30), (x - ss(8), y + ss(4), ss(16), ss(8)), 0, math.pi, max(1, ss(2)))
+
     pygame.draw.rect(surface, (255, 255, 255), (x - ss(19), y - ss(36), ss(38), ss(19)), border_radius=ss(4))
     pygame.draw.circle(surface, (255, 255, 255), (x - ss(13), y - ss(39)), ss(12))
     pygame.draw.circle(surface, (255, 255, 255), (x, y - ss(43)), ss(15))
@@ -92,7 +98,7 @@ def draw_kitchen_area(surface, state, area_rect):
     pan_x, pan_y = settings.PAN_X, settings.PAN_Y
 
     chef_y = pan_y - ss(145)
-    draw_chef(surface, pan_x, chef_y, state.is_cooking, state.stir_anim)
+    draw_chef(surface, pan_x, chef_y, state.is_cooking, state.stir_anim, state.chef_energy)
 
     table_y = pan_y - ss(82)
     pygame.draw.rect(surface, TABLE_COLOR, (area_rect.x, table_y, area_rect.w, area_rect.bottom - table_y))
@@ -119,6 +125,8 @@ def draw_kitchen_area(surface, state, area_rect):
 
     duration = state.get_cook_duration()
     progress = min(1.0, state.cook_elapsed / duration) if state.is_cooking else 0.0
+    p_start, p_end = state.get_perfect_window()
+    in_perfect = state.is_cooking and (p_start <= progress <= p_end)
 
     if state.is_cooking:
         scale = 0.45 + progress * 0.55
@@ -148,27 +156,53 @@ def draw_kitchen_area(surface, state, area_rect):
                 elif item[0] == "cheese":
                     pygame.draw.circle(surface, (255, 225, 110), (tx, ty), max(2, ss(3)))
 
-    bar_w = ss(220)
-    bar_h = ss(22)
+    # Шкала готовки с золотой зоной идеальной прожарки
+    bar_w = ss(230)
+    bar_h = ss(24)
     bar_x = pan_x - bar_w // 2
     bar_y = stove_y - ss(30)
     pygame.draw.rect(surface, (35, 38, 46), (bar_x, bar_y, bar_w, bar_h), border_radius=ss(7))
 
+    # Подсветка золотой зоны на шкале
+    inner_w = bar_w - 4
+    pz_x = bar_x + 2 + int(inner_w * p_start)
+    pz_w = max(4, int(inner_w * (p_end - p_start)))
+    pygame.draw.rect(surface, (140, 115, 30), (pz_x, bar_y + 2, pz_w, bar_h - 4))
+
     if state.is_cooking:
-        fill_w = int((bar_w - 4) * progress)
+        fill_w = int(inner_w * progress)
         if fill_w > 0:
-            pygame.draw.rect(surface, (95, 215, 115), (bar_x + 2, bar_y + 2, fill_w, bar_h - 4), border_radius=ss(5))
+            fill_col = GOLD_COLOR if in_perfect else (95, 215, 115)
+            pygame.draw.rect(surface, fill_col, (bar_x + 2, bar_y + 2, fill_w, bar_h - 4), border_radius=ss(5))
+        pygame.draw.rect(surface, GOLD_COLOR, (pz_x, bar_y + 2, pz_w, bar_h - 4), 2)
+
         rem = max(0.0, duration - state.cook_elapsed)
-        t_lbl = settings.font_tiny.render(f"Жарится: {rem:.1f} сек", True, TEXT_COLOR)
+        if in_perfect:
+            t_lbl = settings.font_tiny.render("ЖМИ СЕЙЧАС! (x2 БОНУС)", True, (25, 25, 30))
+        else:
+            t_lbl = settings.font_tiny.render(f"Жарится: {rem:.1f} сек", True, TEXT_COLOR)
     else:
         t_lbl = settings.font_tiny.render(f"Готово к жарке ({duration:.1f} сек)", True, (220, 225, 235))
 
     surface.blit(t_lbl, (bar_x + bar_w // 2 - t_lbl.get_width() // 2, bar_y + bar_h // 2 - t_lbl.get_height() // 2))
 
-    stats_y = stove_y + stove_h + ss(10)
-    stats = settings.font_small.render(f"Порций: {state.total_cooked}", True, (245, 235, 220))
-    hint_str = "Жми на сковороду — помешать!" if state.is_cooking else "Нажми на сковороду!"
-    hint = settings.font_med.render(hint_str, True, (255, 245, 220))
+    # Статистика и бодрость повара под плитой
+    stats_y = stove_y + stove_h + ss(8)
+    energy_pct = int(state.chef_energy)
+    energy_str = f"Бодрость: {energy_pct}%" if energy_pct >= 30 else f"Повар устал ({energy_pct}%)! Жми!"
+    stats = settings.font_small.render(f"Порций: {state.total_cooked}  |  {energy_str}", True, (245, 235, 220))
+
+    if in_perfect:
+        hint_str = "ЗОЛОТАЯ ЗОНА — ЖМИ ДЛЯ x2!"
+        hint_col = GOLD_COLOR
+    elif state.is_cooking:
+        hint_str = "Лови золотую зону на шкале!"
+        hint_col = (255, 245, 220)
+    else:
+        hint_str = "Нажми на сковороду!"
+        hint_col = (255, 245, 220)
+
+    hint = settings.font_med.render(hint_str, True, hint_col)
     surface.blit(stats, (pan_x - stats.get_width() // 2, stats_y))
     surface.blit(hint, (pan_x - hint.get_width() // 2, stats_y + ss(20)))
 
@@ -177,7 +211,7 @@ def draw_kitchen_area(surface, state, area_rect):
         surface.blit(txt_surf, (int(ft[1]), int(ft[2])))
 
     surface.set_clip(None)
-    return pygame.Rect(pan_x - ss(100), pan_cy - ss(100), ss(200), ss(200))
+    return pygame.Rect(pan_x - ss(105), pan_cy - ss(105), ss(210), ss(210))
 
 
 def get_node_screen_pos(node, area_cx, area_cy, cam_x, cam_y, zoom):
@@ -218,14 +252,14 @@ def draw_tech_tree_area(surface, state, area_rect):
     surface.set_clip(tree_rect)
 
     zoom = state.tree_zoom
-    max_pan = ss(290) * zoom
+    max_pan = ss(410) * zoom
     state.tree_cam_x = max(-max_pan, min(max_pan, state.tree_cam_x))
     state.tree_cam_y = max(-max_pan, min(max_pan, state.tree_cam_y))
 
     area_cx = tree_rect.centerx
     area_cy = tree_rect.centery
 
-    for r in (ss(100), ss(190), ss(280)):
+    for r in (ss(100), ss(190), ss(280), ss(370)):
         pygame.draw.circle(
             surface,
             (36, 42, 56),
@@ -285,7 +319,6 @@ def draw_tech_tree_area(surface, state, area_rect):
         surface.blit(short_lbl, (nx - short_lbl.get_width() // 2, ny - int(ss(12) * zoom)))
         surface.blit(lvl_lbl, (nx - lvl_lbl.get_width() // 2, ny + int(ss(2) * zoom)))
 
-    # Кнопки масштабирования (+ / -) в правом верхнем углу области дерева
     btn_size = ss(32)
     margin = ss(10)
     zoom_in_rect = pygame.Rect(tree_rect.right - btn_size - margin, tree_rect.top + margin, btn_size, btn_size)
@@ -297,14 +330,12 @@ def draw_tech_tree_area(surface, state, area_rect):
         s_lbl = settings.font_med.render(symbol, True, TEXT_COLOR)
         surface.blit(s_lbl, (rect.centerx - s_lbl.get_width() // 2, rect.centery - s_lbl.get_height() // 2))
 
-    # Подпись текущего масштаба и подсказка
     zoom_pct = int(round(zoom * 100))
     drag_hint = settings.font_tiny.render(f"Тяни или меняй масштаб ({zoom_pct}%)", True, TEXT_MUTED)
     surface.blit(drag_hint, (tree_rect.x + ss(10), tree_rect.top + ss(8)))
 
     surface.set_clip(None)
 
-    # Нижняя карточка выбранной технологии
     pygame.draw.rect(surface, CARD_BG, card_rect)
     pygame.draw.line(surface, (85, 95, 118), (card_rect.left, card_rect.top), (card_rect.right, card_rect.top), 2)
 
@@ -353,7 +384,6 @@ def draw_tech_tree_area(surface, state, area_rect):
 
 
 def draw_finish_button(surface, rect, font):
-    """Отрисовка кнопки ФИНАЛ с нарисованной звездой (без проблем с кодировкой)"""
     pygame.draw.rect(surface, (220, 160, 40), rect, border_radius=ss(7))
     pygame.draw.rect(surface, (255, 255, 255), rect, 1, border_radius=ss(7))
 

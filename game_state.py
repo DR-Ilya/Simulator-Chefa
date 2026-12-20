@@ -24,6 +24,11 @@ class GameState:
         self.cook_elapsed = 0.0
         self.stir_anim = 0.0
 
+        # Новые механики: бодрость повара (0..100), комбо идеальных подач и пассивный таймер
+        self.chef_energy = 100.0
+        self.perfect_combo = 0
+        self.passive_timer = 0.0
+
         self.active_tab = "kitchen"
         self.tree_cam_x = 0.0
         self.tree_cam_y = 0.0
@@ -52,6 +57,7 @@ class GameState:
             "ending_unlocked": self.ending_unlocked,
             "selected_node_id": self.selected_node_id,
             "tree_zoom": self.tree_zoom,
+            "chef_energy": self.chef_energy,
             "nodes": {
                 n["id"]: {"level": n["level"], "cost": n["cost"]}
                 for n in self.nodes
@@ -78,6 +84,7 @@ class GameState:
             self.ending_unlocked = data.get("ending_unlocked", False)
             self.selected_node_id = data.get("selected_node_id", "root")
             self.tree_zoom = data.get("tree_zoom", 1.0)
+            self.chef_energy = data.get("chef_energy", 100.0)
 
             saved_nodes = data.get("nodes", {})
             for n in self.nodes:
@@ -110,18 +117,38 @@ class GameState:
         return sum(1 for n in self.nodes if n["level"] > 0)
 
     def get_cook_duration(self):
-        duration = 4.0
+        # Базовое время увеличено до 6.5 сек
+        duration = 6.5
         speed_mult = 1.0
         for n in self.nodes:
             if n["level"] > 0:
                 if n["type"] == "cook_time":
                     duration -= n["level"] * n["value"]
+                elif n["id"] == "lid":
+                    duration -= n["level"] * 0.25
                 elif n["type"] == "auto_speed":
                     speed_mult += n["level"] * n["value"]
                 elif n["id"] == "sous_chef":
-                    speed_mult += n["level"] * 0.10
+                    speed_mult += n["level"] * 0.08
+
+        # Если повар устал (энергия < 30%), готовка замедляется
+        if self.chef_energy < 30.0:
+            speed_mult *= (0.45 + (self.chef_energy / 30.0) * 0.55)
+
         duration = duration / speed_mult
-        return max(0.8, round(duration, 2))
+        return max(1.1, round(duration, 2))
+
+    def get_perfect_window(self):
+        """Возвращает границы (start, end) идеальной прожарки в долях прогресса (0..1)"""
+        lid_lvl = self.get_node("lid")["level"] if self.get_node("lid") else 0
+        half_width = 0.08 + lid_lvl * 0.025
+        center = 0.84
+        return max(0.65, center - half_width), min(0.96, center + half_width)
+
+    def get_perfect_multiplier(self):
+        grill_lvl = self.get_node("air_grill")["level"] if self.get_node("air_grill") else 0
+        combo_bonus = min(1.0, self.perfect_combo * 0.15)
+        return 2.0 + grill_lvl * 0.35 + combo_bonus
 
     def has_auto_start(self):
         node = self.get_node("auto_timer")
@@ -145,9 +172,13 @@ class GameState:
         if self.get_unlocked_tech_count() >= len(self.nodes):
             return "true"
 
-        gourmet_ids = ["more_eggs", "veggies", "bacon", "cheese", "truffle", "spices", "sauces", "plating", "gourmet"]
-        speed_ids = ["cast_pan", "gas_stove", "lid", "induction"]
-        auto_ids = ["auto_timer", "assistant", "sous_chef"]
+        gourmet_ids = [
+            "more_eggs", "veggies", "bacon", "cheese", "truffle",
+            "wagyu", "caviar", "spices", "sauces", "plating",
+            "gourmet", "secret_recipe"
+        ]
+        speed_ids = ["cast_pan", "gas_stove", "lid", "induction", "air_grill"]
+        auto_ids = ["auto_timer", "assistant", "sous_chef", "coffee_machine", "franchise"]
 
         gourmet_score = sum(self.get_node(i)["level"] for i in gourmet_ids)
         speed_score = sum(self.get_node(i)["level"] for i in speed_ids) * 2
@@ -173,7 +204,7 @@ class GameState:
 
         px, py = settings.PAN_X, settings.PAN_Y
 
-        for _ in range(spices_lvl * 7):
+        for _ in range(spices_lvl * 6):
             ang = random.uniform(0, 2 * math.pi)
             dist = random.uniform(settings.ss(8), settings.ss(58))
             self.toppings_coords.append(("spice", px + math.cos(ang) * dist, py + math.sin(ang) * dist))
@@ -189,7 +220,7 @@ class GameState:
             dist = random.uniform(settings.ss(10), settings.ss(46))
             self.toppings_coords.append(("bacon", px + math.cos(ang) * dist, py + math.sin(ang) * dist))
 
-        for _ in range(cheese_lvl * 5):
+        for _ in range(cheese_lvl * 4):
             ang = random.uniform(0, 2 * math.pi)
             dist = random.uniform(settings.ss(8), settings.ss(50))
             self.toppings_coords.append(("cheese", px + math.cos(ang) * dist, py + math.sin(ang) * dist))
@@ -200,13 +231,45 @@ class GameState:
             self.cook_elapsed = 0.0
             self.generate_toppings()
 
+    def finish_dish(self, is_perfect=False):
+        base_reward = self.calculate_reward()
+        if is_perfect:
+            self.perfect_combo += 1
+            reward = int(base_reward * self.get_perfect_multiplier())
+            label = f"ИДЕАЛЬНО! +{reward} (x{self.perfect_combo})"
+        else:
+            self.perfect_combo = 0
+            reward = base_reward
+            label = f"+{reward}"
+
+        self.coins += reward
+        self.total_coins_earned += reward
+        self.total_cooked += 1
+        self.is_cooking = False
+        self.cook_elapsed = 0.0
+        self.floating_texts.append([label, settings.PAN_X - settings.ss(45), settings.PAN_Y - settings.ss(35), 1.35])
+        self.check_goals()
+        self.save()
+
     def tap_pan(self):
+        # Клик по сковороде бодрит повара
+        self.chef_energy = min(100.0, self.chef_energy + 12.0)
+
         if not self.is_cooking:
             self.start_cooking()
             self.stir_anim = 0.25
         else:
-            self.cook_elapsed += 0.12
-            self.stir_anim = 0.20
+            duration = self.get_cook_duration()
+            progress = self.cook_elapsed / duration
+            p_start, p_end = self.get_perfect_window()
+
+            # Если попали в золотую зону идеальной прожарки — мгновенная подача с бонусом!
+            if p_start <= progress <= p_end:
+                self.stir_anim = 0.30
+                self.finish_dish(is_perfect=True)
+            else:
+                self.cook_elapsed += 0.14
+                self.stir_anim = 0.20
 
     def upgrade_node(self, node_id):
         node = self.get_node(node_id)
@@ -237,16 +300,17 @@ class GameState:
             if current >= target:
                 self.coins += goal["reward"]
                 self.total_coins_earned += goal["reward"]
-                self.floating_texts.append([f"Цель! +{goal['reward']}", settings.PAN_X - settings.ss(55), settings.PAN_Y - settings.ss(65), 1.8])
+                self.floating_texts.append([f"Цель! +{goal['reward']}", settings.PAN_X - settings.ss(55), settings.PAN_Y - settings.ss(68), 1.8])
                 self.goal_index += 1
             else:
                 break
 
-        if not self.ending_unlocked and (self.goal_index >= 6 or self.get_unlocked_tech_count() >= 10):
+        # Кнопка финала открывается ближе к концу игры (10 целей или 17 технологий)
+        if not self.ending_unlocked and (self.goal_index >= 10 or self.get_unlocked_tech_count() >= 17):
             self.ending_unlocked = True
 
     def change_tree_zoom(self, delta):
-        self.tree_zoom = max(0.55, min(1.6, round(self.tree_zoom + delta, 3)))
+        self.tree_zoom = max(0.45, min(1.6, round(self.tree_zoom + delta, 3)))
 
     def update(self, dt):
         if self.active_ending is not None:
@@ -257,6 +321,29 @@ class GameState:
         if self.stir_anim > 0:
             self.stir_anim = max(0.0, self.stir_anim - dt)
 
+        # Пассивный доход от франшизы каждые 3 секунды
+        franchise_lvl = self.get_node("franchise")["level"] if self.get_node("franchise") else 0
+        if franchise_lvl > 0:
+            self.passive_timer += dt
+            if self.passive_timer >= 3.0:
+                self.passive_timer -= 3.0
+                passive_gain = max(1, int(self.calculate_reward() * franchise_lvl * 0.40))
+                self.coins += passive_gain
+                self.total_coins_earned += passive_gain
+                self.floating_texts.append([f"Сеть +{passive_gain}", settings.PAN_X + settings.ss(20), settings.PAN_Y - settings.ss(55), 1.2])
+                self.check_goals()
+
+        # Расход и восстановление энергии повара
+        coffee_lvl = self.get_node("coffee_machine")["level"] if self.get_node("coffee_machine") else 0
+        sous_lvl = self.get_node("sous_chef")["level"] if self.get_node("sous_chef") else 0
+
+        if self.has_auto_start() and self.is_cooking:
+            drain = max(0.8, 3.2 - coffee_lvl * 0.55 - sous_lvl * 0.30)
+            self.chef_energy = max(0.0, self.chef_energy - drain * dt)
+        else:
+            regen = 4.0 + coffee_lvl * 2.5
+            self.chef_energy = min(100.0, self.chef_energy + regen * dt)
+
         if not self.is_cooking and self.has_auto_start():
             self.start_cooking()
 
@@ -264,15 +351,7 @@ class GameState:
             self.cook_elapsed += dt
             duration = self.get_cook_duration()
             if self.cook_elapsed >= duration:
-                reward = self.calculate_reward()
-                self.coins += reward
-                self.total_coins_earned += reward
-                self.total_cooked += 1
-                self.is_cooking = False
-                self.cook_elapsed = 0.0
-                self.floating_texts.append([f"+{reward}", settings.PAN_X - settings.ss(22), settings.PAN_Y - settings.ss(30), 1.2])
-                self.check_goals()
-                self.save()
+                self.finish_dish(is_perfect=False)
 
         for ft in self.floating_texts[:]:
             ft[2] -= settings.ss(35) * dt
